@@ -80,6 +80,10 @@ node test.ts
 - Tested on one phone (Oppo CPH1937, Android 11), over USB. Wi-Fi mode is new. Reports from other phones are welcome.
 - No delete, rename or folder upload yet.
 
+## Contributing
+
+Issues and pull requests are welcome. Reports from phones other than the one it was tested on are especially useful: open an issue with the phone model, Android version, and whether you used USB or Wi-Fi.
+
 ## License
 
 MIT
