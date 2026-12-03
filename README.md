@@ -9,7 +9,7 @@ macOS Finder can't open Android storage, Google's Android File Transfer app is d
 ## What it does
 
 - Shows the phone's folders as a Finder-style grid with real photo and video thumbnails, and a size slider.
-- **USB or Wi-Fi:** connect once by cable, click *Go wireless*, and unplug. After that the app reconnects over Wi-Fi by itself.
+- **USB or Wi-Fi:** use the cable, pair over Wi-Fi with a code (Android 11+, no cable at all), or connect by cable once and click *Go wireless*. The app reconnects over Wi-Fi by itself.
 - Shortcuts for Camera, Screenshots, Downloads, WhatsApp media, Movies and Documents.
 - **Phone → Mac:** select files and click *Copy to Mac*. Files are copied byte-for-byte, keeping their original dates.
 - **Mac → phone:** drag files from Finder onto the window. They appear in the phone's Gallery right away.
@@ -35,7 +35,11 @@ node server.ts          # or double-click "Mac Android Transfer.command"
 
 It opens `http://127.0.0.1:4600`. Copied files go to `~/Downloads/From Phone`.
 
-### Going wireless
+### Wi-Fi without a cable (Android 11+)
+
+On the setup screen, choose **Wi-Fi (no cable)**. On the phone, turn on **Developer options → Wireless debugging**, tap it, and choose **Pair device with pairing code**. Type the IP address, port and 6-digit code into the app. After that, whenever Wireless debugging is on, the app finds the phone on the network by itself (`adb mdns services`) and connects.
+
+### Going wireless from a cable
 
 With the phone plugged in and on the same Wi-Fi as the Mac, click **Go wireless**. The app runs `adb tcpip 5555` and `adb connect <phone-ip>:5555`, then saves the address. Unplug the cable and keep working. When the cable isn't plugged in, the app tries the saved address every 10 seconds.
 

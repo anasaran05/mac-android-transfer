@@ -73,6 +73,13 @@
   .waiting { margin-top:22px; color:var(--muted); font-size:13px; display:inline-flex; gap:8px; align-items:center; }
   .spin { width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin 1s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
+  .tabs { display:inline-flex; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:3px; margin-bottom:16px; }
+  .tabs button { padding:7px 16px; border-radius:7px; color:var(--muted); font-weight:500; }
+  .tabs button[aria-selected="true"] { background:var(--accent); color:#fff; }
+  .pair { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-top:10px; }
+  .pair label { display:grid; gap:4px; font-size:12px; color:var(--muted); }
+  .pair input { font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:170px; }
+  .pair input[name=code] { width:100px; letter-spacing:.15em; }
   .offline .needs-phone { display:none !important; }
   .logo { width:28px; height:28px; border-radius:8px; display:grid; place-items:center; background:linear-gradient(135deg,#0a84ff,#5e5ce6); color:#fff; }
   .nav button { display:flex; align-items:center; gap:10px; }
@@ -208,13 +215,43 @@ function showSetup(state) {
         <div class="waiting"><span class="spin"></span>Waiting for your phone…</div></div>`
     : `<div class="setup"><div class="hero">${icon(ICONS.phone, 34)}</div><h2>Connect your phone</h2>
         <p>One-time setup. Takes about a minute.</p>
+        <div class="tabs" role="tablist">
+          <button role="tab" data-mode="usb" aria-selected="${setupMode === 'usb'}">USB cable</button>
+          <button role="tab" data-mode="wifi" aria-selected="${setupMode === 'wifi'}">Wi-Fi (no cable)</button>
+        </div>
         <div class="steps">
           <div class="step"><span class="n">1</span><div>Open <b>Settings → About phone</b> and tap <b>Build number</b> 7 times.<div class="hint">On Xiaomi / Redmi / Poco, tap <b>OS version</b> instead. On Realme / Oppo, it's under <b>Version</b>.</div></div></div>
+          ${setupMode === 'usb' ? `
           <div class="step"><span class="n">2</span><div>Open <b>Developer options</b> and turn on <b>USB debugging</b>.<div class="hint">Search “developer” in Settings if you can't find it.</div></div></div>
-          <div class="step"><span class="n">3</span><div>Plug in the USB cable and tap <b>Allow</b> on the phone.</div></div>
+          <div class="step"><span class="n">3</span><div>Plug in the USB cable and tap <b>Allow</b> on the phone.</div></div>` : `
+          <div class="step"><span class="n">2</span><div>Put the phone on the <b>same Wi-Fi</b> as this Mac. Open <b>Developer options</b>, turn on <b>Wireless debugging</b>, then tap it and choose <b>Pair device with pairing code</b>.<div class="hint">Needs Android 11 or newer. Keep that screen open.</div></div></div>
+          <div class="step"><span class="n">3</span><div style="flex:1">Type what the phone shows:
+            <form class="pair" id="pairForm">
+              <label>IP address &amp; port<input name="address" placeholder="192.168.1.5:37123" inputmode="decimal" autocomplete="off" required></label>
+              <label>Pairing code<input name="code" placeholder="123456" inputmode="numeric" maxlength="6" autocomplete="off" required></label>
+              <button class="btn primary">Pair</button>
+            </form>
+            <div class="hint" id="pairMsg" role="status"></div></div></div>`}
         </div>
         <div class="waiting"><span class="spin"></span>Waiting for your phone…</div></div>`;
 }
+let setupMode = 'usb';
+$('grid').addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-mode]');
+  if (tab) { setupMode = tab.dataset.mode; showSetup('none'); }
+});
+$('grid').addEventListener('submit', async (e) => {
+  if (e.target.id !== 'pairForm') return;
+  e.preventDefault();
+  const f = new FormData(e.target), btn = e.target.querySelector('button');
+  btn.disabled = true; $('pairMsg').textContent = 'Pairing…';
+  try {
+    const r = await api(`/api/pair?address=${encodeURIComponent(f.get('address').trim())}&code=${encodeURIComponent(f.get('code').trim())}`, { method: 'POST' });
+    $('pairMsg').textContent = r.address ? '✓ Paired and connected over Wi-Fi.' : '✓ Paired. Connecting… this can take a few seconds.';
+    checkDevice();
+  } catch (err) { $('pairMsg').textContent = err.message; }
+  btn.disabled = false;
+});
 
 async function go(p) {
   cwd = localStorage.cwd = p;

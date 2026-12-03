@@ -70,11 +70,13 @@ let lastReconnect = 0;
 
 async function device() {
   let list = parseDevices((await run(ADB, ['devices', '-l'])).stdout);
-  // Cable unplugged: quietly reconnect to the phone's saved Wi-Fi address, at most every 10 s.
-  if (!list.some((d) => d.state === 'device') && fs.existsSync(WIFI_FILE) && Date.now() - lastReconnect > 10_000) {
+  // No phone: quietly try Wi-Fi, at most every 10 s. Paired phones (Wireless debugging) announce
+  // themselves on the network; phones switched with "Go wireless" are at the saved address.
+  if (!list.some((d) => d.state === 'device') && Date.now() - lastReconnect > 10_000) {
     lastReconnect = Date.now();
-    await run(ADB, ['connect', fs.readFileSync(WIFI_FILE, 'utf8').trim()], { timeout: 5000 }).catch(() => {});
-    list = parseDevices((await run(ADB, ['devices', '-l'])).stdout);
+    const targets = await wifiTargets();
+    for (const t of targets) await run(ADB, ['connect', t], { timeout: 5000 }).catch(() => {});
+    if (targets.length) list = parseDevices((await run(ADB, ['devices', '-l'])).stdout);
   }
   const ready = list.filter((d) => d.state === 'device');
   const pick = ready.find((d) => !d.wifi) ?? ready[0]; // the cable is faster, so prefer it
@@ -82,6 +84,36 @@ async function device() {
   if (pick) return { state: 'ready', model: pick.model, via: pick.wifi ? 'wifi' : 'usb', wifiReady: ready.some((d) => d.wifi) };
   if (list.some((d) => d.state === 'unauthorized')) return { state: 'unauthorized' };
   return { state: 'none' };
+}
+
+/** Addresses worth trying: phones announcing Wireless debugging, plus the saved "Go wireless" address. */
+async function wifiTargets() {
+  const { stdout } = await run(ADB, ['mdns', 'services'], { timeout: 5000 }).catch(() => ({ stdout: '' }));
+  const found = parseMdns(stdout);
+  if (fs.existsSync(WIFI_FILE)) found.push(fs.readFileSync(WIFI_FILE, 'utf8').trim());
+  return found;
+}
+
+/** `adb mdns services` → ip:port of phones offering a Wireless debugging connection. */
+export function parseMdns(out: string) {
+  return [...out.matchAll(/_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)/g)].map((m) => m[1]);
+}
+
+/** Pair with a phone using Android 11+ Wireless debugging ("Pair device with pairing code"). No cable needed. */
+async function pairWifi(address: string, code: string) {
+  if (!/^\d+\.\d+\.\d+\.\d+:\d+$/.test(address)) throw new Error('Type the IP address and port exactly as the phone shows it, like 192.168.1.5:37123');
+  if (!/^\d{6}$/.test(code)) throw new Error('The pairing code is the 6 digits shown on the phone.');
+  const { stdout } = await run(ADB, ['pair', address, code], { timeout: 15000 }).catch((e) => ({ stdout: String(e.stdout ?? '') }));
+  if (!/Successfully paired/i.test(stdout)) throw new Error('Pairing failed. Check the code and try again. A new code appears each time you open the pairing screen.');
+  lastReconnect = 0; // connect on the next status check
+  for (let i = 0; i < 5; i++) { // the phone announces its connection port a moment after pairing
+    await new Promise((r) => setTimeout(r, 1500));
+    for (const t of await wifiTargets()) {
+      const r = await run(ADB, ['connect', t], { timeout: 5000 }).catch(() => ({ stdout: '' }));
+      if (/connected to/.test(r.stdout)) return { address: t };
+    }
+  }
+  return { address: null }; // paired; the phone should connect on its own shortly
 }
 
 /** Switch the USB-connected phone to adb over Wi-Fi, so the cable can be unplugged. */
@@ -224,6 +256,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { name: await push(req, phonePath(url.searchParams.get('dir')), url.searchParams.get('name') ?? '') });
     }
     if (req.method === 'POST' && url.pathname === '/api/wifi') return json(res, 200, await enableWifi());
+    if (req.method === 'POST' && url.pathname === '/api/pair') {
+      return json(res, 200, await pairWifi(url.searchParams.get('address') ?? '', url.searchParams.get('code') ?? ''));
+    }
     if (req.method === 'POST' && url.pathname === '/api/open') {
       fs.mkdirSync(DEST, { recursive: true });
       spawn('open', [DEST]);
