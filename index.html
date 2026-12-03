@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone Transfer</title>
+<style>
+  :root { --bg:#f5f5f7; --panel:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e5e5ea; --accent:#0a84ff; --ok:#30d158; --bad:#ff453a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141416; --panel:#1f1f22; --ink:#f5f5f7; --muted:#98989d; --line:#2e2e32; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; background:var(--bg); color:var(--ink); height:100vh; display:grid; grid-template-rows:auto 1fr; }
+  button { font:inherit; color:inherit; cursor:pointer; border:0; background:none; }
+  .btn { padding:7px 14px; border-radius:8px; background:var(--panel); border:1px solid var(--line); font-weight:500; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn:focus-visible, .tile:focus-visible, .nav button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+
+  header { display:flex; align-items:center; gap:12px; padding:12px 20px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:99px; background:var(--bg); color:var(--muted); font-size:13px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--bad); }
+  .pill.on .dot { background:var(--ok); }
+  .spacer { flex:1; }
+  .dest { color:var(--muted); font-size:13px; }
+
+  .app { display:grid; grid-template-columns:200px 1fr; min-height:0; }
+  .nav { padding:14px 10px; border-right:1px solid var(--line); overflow:auto; }
+  .nav h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:6px 10px 8px; }
+  .nav button { display:block; width:100%; text-align:left; padding:7px 10px; border-radius:7px; }
+  .nav button:hover { background:var(--line); }
+  .nav button.active { background:var(--accent); color:#fff; }
+
+  main { display:grid; grid-template-rows:auto 1fr; min-height:0; }
+  .toolbar { display:flex; align-items:center; gap:10px; padding:12px 20px; flex-wrap:wrap; }
+  .crumbs { display:flex; gap:2px; flex-wrap:wrap; align-items:center; font-weight:500; }
+  .crumbs button { padding:3px 6px; border-radius:6px; }
+  .crumbs button:hover { background:var(--line); }
+  .crumbs span { color:var(--muted); }
+  .chips { display:flex; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:2px; }
+  .chips button { padding:5px 12px; border-radius:6px; color:var(--muted); }
+  .chips button.on { background:var(--bg); color:var(--ink); font-weight:600; }
+
+  .grid { --size:180px; overflow:auto; padding:4px 20px 110px; display:grid; grid-template-columns:repeat(auto-fill, minmax(var(--size), 1fr)); grid-auto-rows:max-content; gap:14px; align-content:start; }
+  .tile { position:relative; background:var(--panel); border:2px solid transparent; border-radius:12px; overflow:hidden; text-align:left; padding:0; }
+  .tile:hover { border-color:var(--line); }
+  .tile.sel { border-color:var(--accent); }
+  .thumb { aspect-ratio:1; background:var(--bg); display:grid; place-items:center; overflow:hidden; }
+  .thumb img { width:100%; height:100%; object-fit:contain; display:block; }
+  .size { display:flex; align-items:center; gap:6px; color:var(--muted); }
+  .size input { width:110px; accent-color:var(--accent); }
+  .thumb .ext { font-weight:700; font-size:15px; color:var(--muted); text-transform:uppercase; padding:10px 12px; border:2px solid var(--line); border-radius:8px; }
+  .thumb .folder { font-size:52px; }
+  .meta { padding:7px 9px 9px; }
+  .name { font-size:12.5px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sub { font-size:11.5px; color:var(--muted); }
+  .check { position:absolute; top:8px; left:8px; width:22px; height:22px; border-radius:50%; border:2px solid #fff; background:rgba(0,0,0,.25); display:grid; place-items:center; color:#fff; font-size:13px; }
+  .check { color:transparent; opacity:0; transition:opacity .15s; }
+  .tile:hover .check, .grid.selecting .check { opacity:1; }
+  .tile.sel .check { background:var(--accent); border-color:var(--accent); color:#fff; opacity:1; }
+  .play { position:absolute; top:8px; right:8px; background:rgba(0,0,0,.55); color:#fff; font-size:11px; padding:2px 7px; border-radius:99px; }
+  .zoom { position:absolute; bottom:56px; right:8px; background:rgba(0,0,0,.55); color:#fff; border-radius:8px; padding:3px 8px; font-size:12px; opacity:0; }
+  .tile:hover .zoom, .zoom:focus-visible { opacity:1; }
+
+  .empty { grid-column:1/-1; text-align:center; color:var(--muted); padding:60px 20px; }
+  .setup { grid-column:1/-1; width:100%; max-width:620px; margin:48px auto; text-align:center; }
+  .setup .hero { width:72px; height:72px; margin:0 auto 18px; border-radius:20px; display:grid; place-items:center; background:linear-gradient(135deg,#0a84ff,#5e5ce6); color:#fff; }
+  .setup h2 { font-size:24px; margin:0 0 6px; letter-spacing:-.01em; }
+  .setup > p { color:var(--muted); margin:0 0 28px; }
+  .steps { display:grid; gap:12px; text-align:left; }
+  .step { display:flex; gap:16px; align-items:flex-start; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
+  .step .n { flex:none; width:28px; height:28px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-weight:700; font-size:13px; }
+  .step b { font-weight:600; }
+  .step .hint { color:var(--muted); font-size:13px; margin-top:3px; }
+  .waiting { margin-top:22px; color:var(--muted); font-size:13px; display:inline-flex; gap:8px; align-items:center; }
+  .spin { width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .offline .needs-phone { display:none !important; }
+  .logo { width:28px; height:28px; border-radius:8px; display:grid; place-items:center; background:linear-gradient(135deg,#0a84ff,#5e5ce6); color:#fff; }
+  .nav button { display:flex; align-items:center; gap:10px; }
+  .nav svg { flex:none; opacity:.8; }
+  .nav button.active svg { opacity:1; }
+  .thumb .folder { color:var(--accent); }
+  .doc { position:relative; color:var(--muted); }
+  .doc span { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); font-size:10px; font-weight:700; text-transform:uppercase; background:var(--accent); color:#fff; padding:1px 5px; border-radius:4px; }
+
+  .bar { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:var(--ink); color:var(--bg); border-radius:14px; padding:10px 10px 10px 18px; display:flex; gap:12px; align-items:center; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+  .bar .btn { background:transparent; border-color:#555; color:var(--bg); }
+  .bar .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .progress { position:fixed; right:20px; bottom:20px; width:320px; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; box-shadow:0 10px 30px rgba(0,0,0,.15); }
+  .progress .track { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:8px; }
+  .progress .fill { height:100%; background:var(--accent); width:0; transition:width .2s; }
+  .drop { position:fixed; inset:0; background:rgba(10,132,255,.15); border:4px dashed var(--accent); display:grid; place-items:center; font-size:22px; font-weight:600; pointer-events:none; }
+  .lightbox { position:fixed; inset:0; background:rgba(0,0,0,.88); display:grid; place-items:center; padding:40px; }
+  .lightbox img, .lightbox video { max-width:100%; max-height:calc(100vh - 120px); border-radius:8px; }
+  .lightbox .cap { color:#fff; margin-top:12px; text-align:center; }
+  .lightbox .close { position:absolute; top:16px; right:20px; color:#fff; font-size:28px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10l-3-3M17 17H7l3 3"/></svg></span>
+  <h1>Phone Transfer</h1>
+  <span class="pill" id="device"><span class="dot"></span><span id="deviceName">Looking for phone…</span></span>
+  <span class="spacer"></span>
+  <span class="dest" id="dest"></span>
+  <button class="btn" id="openDest">Open Mac folder</button>
+  <button class="btn primary needs-phone" id="addBtn">Send files to phone</button>
+  <input type="file" id="picker" multiple hidden>
+</header>
+
+<div class="app">
+  <nav class="nav" aria-label="Phone folders">
+    <h2>Phone</h2>
+    <div id="places"></div>
+  </nav>
+  <main>
+    <div class="toolbar">
+      <div class="crumbs" id="crumbs"></div>
+      <span class="spacer"></span>
+      <div class="chips needs-phone" id="filters" role="group" aria-label="Filter">
+        <button data-f="all" class="on">All</button><button data-f="image">Photos</button><button data-f="video">Videos</button><button data-f="file">Files</button>
+      </div>
+      <label class="size needs-phone" title="Thumbnail size"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg><input type="range" id="size" min="120" max="420" step="20" aria-label="Thumbnail size"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="2" width="20" height="20" rx="4"/></svg></label>
+      <button class="btn needs-phone" id="selectAll">Select all</button>
+    </div>
+    <div class="grid" id="grid"></div>
+  </main>
+</div>
+
+<div class="bar" id="bar" hidden>
+  <span id="selInfo"></span>
+  <button class="btn" id="clearSel">Clear</button>
+  <button class="btn primary" id="pullBtn">Copy to Mac</button>
+</div>
+<div class="progress" id="progress" hidden role="status" aria-live="polite">
+  <div id="progText"></div>
+  <div class="track"><div class="fill" id="progFill"></div></div>
+</div>
+<div class="drop" id="drop" hidden></div>
+<div class="lightbox" id="lightbox" hidden>
+  <button class="close" id="lbClose" aria-label="Close">✕</button>
+  <div><div id="lbBody"></div><div class="cap" id="lbCap"></div></div>
+</div>
+
+<script>
+const icon = (d, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS = {
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  film: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 12h20"/>',
+  doc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.5 7.2L3 21l1.8-6.5A8 8 0 1 1 21 12z"/>',
+  drive: '<rect x="2" y="13" width="20" height="8" rx="2"/><path d="M5.5 13 8 4h8l2.5 9M6 17h.01"/>',
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" fill-opacity=".15"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+};
+const PLACES = [
+  ['camera', 'Camera', '/sdcard/DCIM/Camera'],
+  ['screen', 'Screenshots', '/sdcard/Pictures/Screenshots'],
+  ['image', 'Pictures', '/sdcard/Pictures'],
+  ['download', 'Downloads', '/sdcard/Download'],
+  ['film', 'Movies', '/sdcard/Movies'],
+  ['doc', 'Documents', '/sdcard/Documents'],
+  ['chat', 'WhatsApp', '/sdcard/Android/media/com.whatsapp/WhatsApp/Media'],
+  ['drive', 'All storage', '/sdcard'],
+];
+const $ = (id) => document.getElementById(id);
+let cwd = localStorage.cwd || '/sdcard/DCIM/Camera', entries = [], filter = 'all', selected = new Set(), ready = false;
+
+const fmtSize = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+const fmtDate = (s) => new Date(s * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const join = (d, n) => (d === '/' ? '' : d) + '/' + n;
+const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+$('places').innerHTML = PLACES.map(([ic, label, p]) => `<button data-p="${esc(p)}">${icon(ICONS[ic])}${label}</button>`).join('');
+$('places').onclick = (e) => { const p = e.target.closest('button')?.dataset.p; if (p) go(p); };
+
+async function checkDevice() {
+  try {
+    const d = await api('/api/device');
+    $('dest').textContent = 'Saves to ' + d.dest.replace(/^\/Users\/[^/]+/, '~');
+    const was = ready;
+    ready = d.state === 'ready';
+    $('device').classList.toggle('on', ready);
+    document.body.classList.toggle('offline', !ready);
+    $('deviceName').textContent = ready ? d.model : d.state === 'unauthorized' ? 'Tap "Allow" on your phone' : 'No phone connected';
+    if (ready && !was) go(cwd);
+    if (!ready && d.state !== checkDevice.last) showSetup(d.state);
+    checkDevice.last = d.state;
+  } catch { $('deviceName').textContent = 'App stopped: run it again'; }
+}
+
+function showSetup(state) {
+  $('crumbs').innerHTML = '';
+  $('grid').innerHTML = state === 'unauthorized'
+    ? `<div class="setup"><div class="hero">${icon(ICONS.phone, 34)}</div><h2>Almost there</h2>
+        <p>Unlock your phone and tap <b>Allow</b> on the “Allow USB debugging?” pop-up.<br>Tick “Always allow from this computer” so it never asks again.</p>
+        <div class="waiting"><span class="spin"></span>Waiting for your phone…</div></div>`
+    : `<div class="setup"><div class="hero">${icon(ICONS.phone, 34)}</div><h2>Connect your phone</h2>
+        <p>One-time setup. Takes about a minute.</p>
+        <div class="steps">
+          <div class="step"><span class="n">1</span><div>Open <b>Settings → About phone</b> and tap <b>Build number</b> 7 times.<div class="hint">On Xiaomi / Redmi / Poco, tap <b>OS version</b> instead. On Realme / Oppo, it's under <b>Version</b>.</div></div></div>
+          <div class="step"><span class="n">2</span><div>Open <b>Developer options</b> and turn on <b>USB debugging</b>.<div class="hint">Search “developer” in Settings if you can't find it.</div></div></div>
+          <div class="step"><span class="n">3</span><div>Plug in the USB cable and tap <b>Allow</b> on the phone.</div></div>
+        </div>
+        <div class="waiting"><span class="spin"></span>Waiting for your phone…</div></div>`;
+}
+
+async function go(p) {
+  cwd = localStorage.cwd = p;
+  selected.clear(); updateBar();
+  document.querySelectorAll('#places button').forEach((b) => b.classList.toggle('active', b.dataset.p === p));
+  const parts = p.split('/').filter(Boolean);
+  $('crumbs').innerHTML = parts.map((part, i) => `<button data-p="/${esc(parts.slice(0, i + 1).join('/'))}">${esc(i === 0 ? 'Phone' : part)}</button>`).join('<span>›</span>');
+  $('grid').innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    entries = await api('/api/ls?path=' + encodeURIComponent(p));
+    entries.sort((a, b) => (b.dir - a.dir) || (a.dir ? a.name.localeCompare(b.name) : b.mtime - a.mtime));
+    render();
+  } catch (e) {
+    $('grid').innerHTML = `<div class="empty">This folder doesn't exist on your phone.<br><br><button class="btn" onclick="go('/sdcard')">Go to All storage</button></div>`;
+  }
+}
+$('crumbs').onclick = (e) => { const p = e.target.closest('button')?.dataset.p; if (p) go(p); };
+
+function shown() { return entries.filter((e) => filter === 'all' ? true : !e.dir && e.kind === filter); }
+
+function render() {
+  const list = shown();
+  if (!list.length) { $('grid').innerHTML = '<div class="empty">Nothing here. Drag files from Finder onto this window to send them to this folder.</div>'; return; }
+  $('grid').innerHTML = list.map((e) => {
+    const p = join(cwd, e.name), ext = e.name.includes('.') ? e.name.split('.').pop() : 'file';
+    const media = e.kind === 'image' || e.kind === 'video';
+    const thumb = e.dir ? `<span class="folder">${icon(ICONS.folder, 64)}</span>`
+      : media ? `<img loading="lazy" alt="" src="/api/thumb?path=${encodeURIComponent(p)}&m=${e.mtime}&s=600" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ext',textContent:'${esc(ext)}'}))">`
+      : `<span class="doc">${icon(ICONS.doc, 64)}<span>${esc(ext.slice(0, 5))}</span></span>`;
+    return `<button class="tile${selected.has(e.name) ? ' sel' : ''}" data-n="${esc(e.name)}" aria-pressed="${selected.has(e.name)}">
+      <div class="thumb">${thumb}</div>
+      ${e.dir ? '' : '<span class="check" aria-hidden="true">✓</span>'}
+      ${e.kind === 'video' ? '<span class="play">▶ Video</span>' : ''}
+      ${media ? '<span class="zoom" data-zoom="1">Preview</span>' : ''}
+      <div class="meta"><div class="name" title="${esc(e.name)}">${esc(e.name)}</div>
+      <div class="sub">${e.dir ? 'Folder' : fmtSize(e.size) + ' · ' + fmtDate(e.mtime)}</div></div></button>`;
+  }).join('');
+}
+
+$('grid').onclick = (ev) => {
+  const t = ev.target.closest('.tile'); if (!t) return;
+  const e = entries.find((x) => x.name === t.dataset.n);
+  if (e.dir) return go(join(cwd, e.name));
+  if (ev.target.dataset.zoom) return preview(e);
+  selected.has(e.name) ? selected.delete(e.name) : selected.add(e.name);
+  t.classList.toggle('sel'); t.setAttribute('aria-pressed', selected.has(e.name));
+  updateBar();
+};
+$('grid').ondblclick = (ev) => {
+  const t = ev.target.closest('.tile'); const e = t && entries.find((x) => x.name === t.dataset.n);
+  if (e && (e.kind === 'image' || e.kind === 'video')) preview(e);
+};
+
+$('filters').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  filter = b.dataset.f;
+  $('filters').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  render();
+};
+$('selectAll').onclick = () => {
+  const files = shown().filter((e) => !e.dir);
+  const all = files.every((e) => selected.has(e.name));
+  files.forEach((e) => all ? selected.delete(e.name) : selected.add(e.name));
+  render(); updateBar();
+};
+$('clearSel').onclick = () => { selected.clear(); render(); updateBar(); };
+$('size').value = localStorage.size || 180;
+const applySize = () => { $('grid').style.setProperty('--size', $('size').value + 'px'); localStorage.size = $('size').value; };
+$('size').oninput = applySize; applySize();
+
+function updateBar() {
+  const files = entries.filter((e) => selected.has(e.name));
+  $('bar').hidden = !files.length;
+  $('grid').classList.toggle('selecting', files.length > 0);
+  $('selInfo').textContent = `${files.length} selected · ${fmtSize(files.reduce((s, e) => s + e.size, 0))}`;
+}
+
+function progress(text, frac) {
+  $('progress').hidden = false;
+  $('progText').textContent = text;
+  $('progFill').style.width = Math.round(frac * 100) + '%';
+}
+const doneProgress = (text) => { progress(text, 1); setTimeout(() => { $('progress').hidden = true; }, 4000); };
+
+$('pullBtn').onclick = async () => {
+  const files = entries.filter((e) => selected.has(e.name));
+  const total = files.reduce((s, e) => s + e.size, 0) || 1;
+  let done = 0, failed = 0;
+  for (const [i, e] of files.entries()) {
+    progress(`Copying to Mac ${i + 1} of ${files.length}: ${e.name}`, done / total);
+    try { await api('/api/pull?path=' + encodeURIComponent(join(cwd, e.name)), { method: 'POST' }); } catch { failed++; }
+    done += e.size;
+  }
+  selected.clear(); render(); updateBar();
+  doneProgress(failed ? `Done, but ${failed} file(s) failed. Try again.` : `✓ ${files.length} file(s) copied to your Mac`);
+};
+$('openDest').onclick = () => api('/api/open', { method: 'POST' });
+
+async function send(fileList) {
+  if (!ready) return alertBox('Connect your phone first.');
+  const files = [...fileList];
+  const total = files.reduce((s, f) => s + f.size, 0) || 1;
+  let done = 0, failed = 0;
+  for (const [i, f] of files.entries()) {
+    const label = `Sending to phone ${i + 1} of ${files.length}: ${f.name}`;
+    try {
+      await new Promise((resolve, reject) => {
+        const x = new XMLHttpRequest();
+        x.open('PUT', `/api/push?dir=${encodeURIComponent(cwd)}&name=${encodeURIComponent(f.name)}`);
+        x.upload.onprogress = (ev) => progress(label, (done + ev.loaded) / total);
+        x.onload = () => x.status === 200 ? resolve() : reject(new Error(x.responseText));
+        x.onerror = reject;
+        x.send(f);
+      });
+    } catch { failed++; }
+    done += f.size;
+  }
+  doneProgress(failed ? `Done, but ${failed} file(s) failed. Try again.` : `✓ ${files.length} file(s) sent to ${cwd.split('/').pop()}`);
+  go(cwd);
+}
+function alertBox(msg) { progress(msg, 0); setTimeout(() => { $('progress').hidden = true; }, 3000); }
+
+$('addBtn').onclick = () => $('picker').click();
+$('picker').onchange = (e) => { send(e.target.files); e.target.value = ''; };
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { if (!e.dataTransfer.types.includes('Files')) return; dragDepth++; $('drop').hidden = false; $('drop').textContent = `Drop to send to phone: ${cwd.replace('/sdcard', 'Phone')}`; });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').hidden = true; if (e.dataTransfer.files.length) send(e.dataTransfer.files); });
+
+function preview(e) {
+  const src = '/api/raw?path=' + encodeURIComponent(join(cwd, e.name));
+  const heic = /\.(heic|heif|dng)$/i.test(e.name);
+  $('lbBody').innerHTML = e.kind === 'video' ? `<video src="${src}" controls autoplay></video>`
+    : `<img alt="${esc(e.name)}" src="${heic ? '/api/thumb?path=' + encodeURIComponent(join(cwd, e.name)) + '&m=' + e.mtime : src}">`;
+  $('lbCap').textContent = `${e.name} · ${fmtSize(e.size)} · ${fmtDate(e.mtime)}`;
+  $('lightbox').hidden = false;
+  $('lbClose').focus();
+}
+function closePreview() { $('lightbox').hidden = true; $('lbBody').innerHTML = ''; }
+$('lbClose').onclick = closePreview;
+$('lightbox').onclick = (e) => { if (e.target === $('lightbox')) closePreview(); };
+addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+
+checkDevice();
+setInterval(checkDevice, 2000);
+</script>
+</body>
+</html>

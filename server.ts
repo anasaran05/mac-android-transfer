@@ -1,0 +1,207 @@
+// Phone Transfer: browse an Android phone over USB (adb) and copy files both ways at original quality.
+// Run: node server.ts  → http://127.0.0.1:4600
+import http from 'node:http';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+
+const run = promisify(execFile);
+const PORT = 4600;
+const HOST = '127.0.0.1';
+const DEST = path.join(os.homedir(), 'Downloads', 'From Phone');
+const CACHE = path.join(os.homedir(), 'Library', 'Caches', 'phone-transfer');
+const bin = (name: string) => [`/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`].find(fs.existsSync) ?? name;
+const ADB = bin('adb');
+const FFMPEG = bin('ffmpeg');
+
+const IMAGE = /\.(jpe?g|png|gif|webp|heic|heif|bmp|dng)$/i;
+const VIDEO = /\.(mp4|mov|3gp|mkv|webm|avi|m4v)$/i;
+const MIME: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp',
+  pdf: 'application/pdf', mp3: 'audio/mpeg', m4a: 'audio/mp4', txt: 'text/plain; charset=utf-8',
+};
+
+/** Single-quote a string for the phone's shell. */
+export const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** Only allow paths inside the phone's shared storage. */
+export function phonePath(p: string | null): string {
+  const n = path.posix.normalize(p || '/sdcard').replace(/\/+$/, '') || '/';
+  if (!/^\/(sdcard|storage)(\/|$)/.test(n)) throw new Error('Path outside phone storage');
+  return n;
+}
+
+/** Parse `stat -c '%F|%s|%Y|%n'` output. */
+export function parseStat(out: string) {
+  return out.split(/\r?\n/).filter(Boolean).map((line) => {
+    const [type, size, mtime, ...rest] = line.split('|');
+    return { name: rest.join('|'), dir: type === 'directory', size: Number(size), mtime: Number(mtime) };
+  }).filter((e) => e.name && e.name !== '*' && !e.name.startsWith('.'));
+}
+
+/** "a.jpg" → "a (1).jpg" until `exists` says no. */
+export async function freeName(name: string, exists: (n: string) => boolean | Promise<boolean>) {
+  const ext = path.extname(name), base = name.slice(0, name.length - ext.length);
+  let candidate = name;
+  for (let i = 1; await exists(candidate); i++) candidate = `${base} (${i})${ext}`;
+  return candidate;
+}
+
+const shell = async (cmd: string) => (await run(ADB, ['shell', cmd], { maxBuffer: 64 * 1024 * 1024 })).stdout;
+
+async function device() {
+  const { stdout } = await run(ADB, ['devices', '-l']);
+  const lines = stdout.split('\n').slice(1).filter((l) => l.trim());
+  const ready = lines.find((l) => /\sdevice\s/.test(l + ' '));
+  if (ready) return { state: 'ready', model: (/model:(\S+)/.exec(ready)?.[1] ?? 'Android phone').replace(/_/g, ' ') };
+  if (lines.some((l) => /unauthorized/.test(l))) return { state: 'unauthorized' };
+  return { state: 'none' };
+}
+
+async function list(dir: string) {
+  const out = await shell(`cd ${q(dir)} && stat -L -c '%F|%s|%Y|%n' * 2>/dev/null; true`);
+  return parseStat(out).map((e) => ({ ...e, kind: e.dir ? 'dir' : IMAGE.test(e.name) ? 'image' : VIDEO.test(e.name) ? 'video' : 'file' }));
+}
+
+async function thumb(p: string, mtime: string): Promise<string> {
+  fs.mkdirSync(CACHE, { recursive: true });
+  const key = crypto.createHash('sha1').update(`${p}|${mtime}|600`).digest('hex');
+  const out = path.join(CACHE, `${key}.jpg`);
+  if (fs.existsSync(out)) return out;
+  const tmp = path.join(CACHE, `${key}.${crypto.randomUUID()}.jpg`);
+  if (VIDEO.test(p)) {
+    // ffmpeg reads the video through our own range endpoint, so only the needed bytes cross the cable.
+    const url = `http://${HOST}:${PORT}/api/raw?path=${encodeURIComponent(p)}`;
+    await run(FFMPEG, ['-v', 'error', '-ss', '0.5', '-i', url, '-frames:v', '1', '-vf', 'scale=600:-2', '-y', tmp]);
+  } else {
+    const src = `${tmp}${path.extname(p)}`;
+    try {
+      await run(ADB, ['pull', p, src]);
+      await run('sips', ['-s', 'format', 'jpeg', '-Z', '600', src, '--out', tmp]);
+    } finally { fs.rmSync(src, { force: true }); }
+  }
+  fs.renameSync(tmp, out);
+  return out;
+}
+
+async function raw(req: http.IncomingMessage, res: http.ServerResponse, p: string) {
+  const size = Number((await shell(`stat -L -c %s ${q(p)}`)).trim());
+  const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? '');
+  let start = 0, end = size - 1;
+  if (m) {
+    if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(+m[2], size - 1); }
+    else if (m[2]) start = Math.max(0, size - +m[2]);
+  }
+  if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+  const ext = path.extname(p).slice(1).toLowerCase();
+  res.writeHead(m ? 206 : 200, {
+    'Content-Type': MIME[ext] ?? 'application/octet-stream', 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes',
+    ...(m ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+  });
+  const cmd = start === 0 && end === size - 1 ? `cat ${q(p)}`
+    : `dd if=${q(p)} bs=65536 iflag=skip_bytes,count_bytes skip=${start} count=${end - start + 1} 2>/dev/null`;
+  const child = spawn(ADB, ['exec-out', cmd]);
+  child.stdout.pipe(res);
+  res.on('close', () => child.kill());
+}
+
+async function pull(p: string) {
+  fs.mkdirSync(DEST, { recursive: true });
+  const name = await freeName(path.posix.basename(p), (n) => fs.existsSync(path.join(DEST, n)));
+  await run(ADB, ['pull', '-a', p, path.join(DEST, name)], { maxBuffer: 64 * 1024 * 1024 });
+  return name;
+}
+
+// Fragmented MP4s (e.g. from Pexels) store duration 0 in the header, so Android's Gallery shows 00:00.
+// Rewrite them as a normal MP4: streams copied as-is, no re-encode, no quality loss.
+// shortcut: only looks for the fragment marker in the first 4 MB, which is where the header sits in these files.
+export async function unfragment(file: string, name: string): Promise<string> {
+  if (!/\.(mp4|m4v|mov)$/i.test(name)) return file;
+  const head = Buffer.alloc(4 << 20);
+  const fd = fs.openSync(file, 'r');
+  const n = fs.readSync(fd, head, 0, head.length, 0);
+  fs.closeSync(fd);
+  if (!head.subarray(0, n).includes('mvex')) return file;
+  const out = `${file}.mp4`;
+  try {
+    await run(FFMPEG, ['-v', 'error', '-i', file, '-map', '0', '-c', 'copy', '-movflags', '+faststart', '-y', out]);
+    return out;
+  } catch {
+    fs.rmSync(out, { force: true });
+    return file; // send the original rather than fail
+  }
+}
+
+async function push(req: http.IncomingMessage, dir: string, rawName: string) {
+  const clean = path.basename(rawName || '');
+  if (!clean || clean.startsWith('.')) throw new Error('Bad file name');
+  const tmp = path.join(os.tmpdir(), `phone-transfer-${crypto.randomUUID()}`);
+  try {
+    await pipeline(req, fs.createWriteStream(tmp));
+    const name = await freeName(clean, async (n) => (await shell(`[ -e ${q(`${dir}/${n}`)} ] && echo y; true`)).trim() === 'y');
+    const target = `${dir}/${name}`;
+    await run(ADB, ['push', await unfragment(tmp, clean), target], { maxBuffer: 64 * 1024 * 1024 });
+    // Ask the phone to index it so it shows up in Gallery right away.
+    // The scanner ignores the /sdcard alias; it needs the real path.
+    const real = target.replace(/^\/sdcard(?=\/)/, '/storage/emulated/0');
+    await shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${q(`file://${real}`)} >/dev/null 2>&1; true`);
+    return name;
+  } finally { fs.rmSync(tmp, { force: true }); fs.rmSync(`${tmp}.mp4`, { force: true }); }
+}
+
+const json = (res: http.ServerResponse, code: number, body: unknown) => {
+  res.writeHead(code, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+};
+
+const server = http.createServer(async (req, res) => {
+  // Block other websites / DNS rebinding from driving the phone.
+  const allowed = [`${HOST}:${PORT}`, `localhost:${PORT}`];
+  if (!allowed.includes(req.headers.host ?? '') || (req.headers.origin && !allowed.some((a) => req.headers.origin === `http://${a}`))) {
+    return json(res, 403, { error: 'Forbidden' });
+  }
+  const url = new URL(req.url ?? '/', `http://${HOST}`);
+  try {
+    if (url.pathname === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return fs.createReadStream(new URL('./index.html', import.meta.url)).pipe(res);
+    }
+    if (url.pathname === '/api/device') return json(res, 200, { ...(await device()), dest: DEST });
+    if (url.pathname === '/api/ls') return json(res, 200, await list(phonePath(url.searchParams.get('path'))));
+    if (url.pathname === '/api/thumb') {
+      const file = await thumb(phonePath(url.searchParams.get('path')), url.searchParams.get('m') ?? '');
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=31536000' });
+      return fs.createReadStream(file).pipe(res);
+    }
+    if (url.pathname === '/api/raw') return await raw(req, res, phonePath(url.searchParams.get('path')));
+    if (req.method === 'POST' && url.pathname === '/api/pull') return json(res, 200, { name: await pull(phonePath(url.searchParams.get('path'))) });
+    if (req.method === 'PUT' && url.pathname === '/api/push') {
+      return json(res, 200, { name: await push(req, phonePath(url.searchParams.get('dir')), url.searchParams.get('name') ?? '') });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/open') {
+      fs.mkdirSync(DEST, { recursive: true });
+      spawn('open', [DEST]);
+      return json(res, 200, { ok: true });
+    }
+    json(res, 404, { error: 'Not found' });
+  } catch (err) {
+    if (!res.headersSent) json(res, 500, { error: (err as Error).message });
+    else res.destroy();
+  }
+});
+
+if (import.meta.main) {
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EADDRINUSE') throw err;
+    spawn('open', [`http://${HOST}:${PORT}`]); // already running: just open the page
+  });
+  server.listen(PORT, HOST, () => {
+    console.log(`Phone Transfer running at http://${HOST}:${PORT}  (close this window to stop)`);
+    spawn('open', [`http://${HOST}:${PORT}`]);
+  });
+}
