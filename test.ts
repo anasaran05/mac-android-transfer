@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { q, phonePath, parseStat, freeName, unfragment } from './server.ts';
+import { q, phonePath, parseStat, freeName, unfragment, parseDevices } from './server.ts';
 
 assert.equal(q("it's.jpg"), `'it'\\''s.jpg'`);
 assert.equal(phonePath('/sdcard/DCIM/../Download/'), '/sdcard/Download');
@@ -22,6 +22,11 @@ assert.deepEqual(parseStat(''), []);
 const taken = new Set(['a.jpg', 'a (1).jpg']);
 assert.equal(await freeName('a.jpg', (n) => taken.has(n)), 'a (2).jpg');
 assert.equal(await freeName('b.mp4', (n) => taken.has(n)), 'b.mp4');
+const devs = parseDevices('List of devices attached\n18ca8aab device usb:1 product:X model:CPH1937 device:Y\n192.168.1.5:5555 device product:X model:CPH1937\nabc unauthorized usb:2\n\n');
+assert.deepEqual(devs.map((d) => [d.serial, d.state, d.wifi, d.model]), [
+  ['18ca8aab', 'device', false, 'CPH1937'], ['192.168.1.5:5555', 'device', true, 'CPH1937'], ['abc', 'unauthorized', false, 'Android phone'],
+]);
+
 // A fragmented MP4 (duration 0 in its header) comes back as a normal MP4; a normal one is left alone.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-test-'));
 const frag = path.join(dir, 'frag.mp4'), plain = path.join(dir, 'plain.mp4');

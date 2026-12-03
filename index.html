@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Phone Transfer</title>
+<title>Mac Android Transfer</title>
 <style>
   :root { --bg:#f5f5f7; --panel:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e5e5ea; --accent:#0a84ff; --ok:#30d158; --bad:#ff453a; }
   @media (prefers-color-scheme: dark) { :root { --bg:#141416; --panel:#1f1f22; --ink:#f5f5f7; --muted:#98989d; --line:#2e2e32; } }
@@ -99,10 +99,11 @@
 <body>
 <header>
   <span class="logo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10l-3-3M17 17H7l3 3"/></svg></span>
-  <h1>Phone Transfer</h1>
+  <h1>Mac Android Transfer</h1>
   <span class="pill" id="device"><span class="dot"></span><span id="deviceName">Looking for phone…</span></span>
   <span class="spacer"></span>
   <span class="dest" id="dest"></span>
+  <button class="btn" id="wifiBtn" hidden title="Switch to Wi-Fi so you can unplug the cable">Go wireless</button>
   <button class="btn" id="openDest">Open Mac folder</button>
   <button class="btn primary needs-phone" id="addBtn">Send files to phone</button>
   <input type="file" id="picker" multiple hidden>
@@ -191,7 +192,8 @@ async function checkDevice() {
     ready = d.state === 'ready';
     $('device').classList.toggle('on', ready);
     document.body.classList.toggle('offline', !ready);
-    $('deviceName').textContent = ready ? d.model : d.state === 'unauthorized' ? 'Tap "Allow" on your phone' : 'No phone connected';
+    $('deviceName').textContent = ready ? `${d.model} · ${d.via === 'wifi' ? 'Wi-Fi' : 'USB'}` : d.state === 'unauthorized' ? 'Tap "Allow" on your phone' : 'No phone connected';
+    $('wifiBtn').hidden = !(ready && d.via === 'usb' && !d.wifiReady);
     if (ready && !was) go(cwd);
     if (!ready && d.state !== checkDevice.last) showSetup(d.state);
     checkDevice.last = d.state;
@@ -333,6 +335,16 @@ async function send(fileList) {
   doneProgress(failed ? `Done, but ${failed} file(s) failed. Try again.` : `✓ ${files.length} file(s) sent to ${cwd.split('/').pop()}`);
   go(cwd);
 }
+$('wifiBtn').onclick = async () => {
+  $('wifiBtn').disabled = true;
+  progress('Switching to Wi-Fi… keep the cable plugged in', 0.5);
+  try {
+    const r = await api('/api/wifi', { method: 'POST' });
+    doneProgress(`✓ Wireless ready (${r.address}). You can unplug the cable now.`);
+  } catch (e) { doneProgress(e.message); }
+  $('wifiBtn').disabled = false;
+  checkDevice();
+};
 function alertBox(msg) { progress(msg, 0); setTimeout(() => { $('progress').hidden = true; }, 3000); }
 
 $('addBtn').onclick = () => $('picker').click();

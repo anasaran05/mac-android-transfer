@@ -1,4 +1,4 @@
-// Phone Transfer: browse an Android phone over USB (adb) and copy files both ways at original quality.
+// Mac Android Transfer: browse an Android phone over USB or Wi-Fi (adb) and copy files both ways at original quality.
 // Run: node server.ts  → http://127.0.0.1:4600
 import http from 'node:http';
 import { spawn, execFile } from 'node:child_process';
@@ -52,15 +52,55 @@ export async function freeName(name: string, exists: (n: string) => boolean | Pr
   return candidate;
 }
 
-const shell = async (cmd: string) => (await run(ADB, ['shell', cmd], { maxBuffer: 64 * 1024 * 1024 })).stdout;
+// The phone in use. When it shows up twice (USB and Wi-Fi), every command must name one.
+let serial = '';
+const A = (...args: string[]) => (serial ? ['-s', serial, ...args] : args);
+const shell = async (cmd: string) => (await run(ADB, A('shell', cmd), { maxBuffer: 64 * 1024 * 1024 })).stdout;
+
+/** Parse `adb devices -l`. Wi-Fi devices have an address (ip:port) or a wireless-debugging name as serial. */
+export function parseDevices(out: string) {
+  return out.split('\n').slice(1).filter((l) => l.trim()).map((l) => {
+    const [id, state] = l.trim().split(/\s+/);
+    return { serial: id, state, wifi: /:\d+$|_adb-tls-connect/.test(id), model: (/model:(\S+)/.exec(l)?.[1] ?? 'Android phone').replace(/_/g, ' ') };
+  });
+}
+
+const WIFI_FILE = path.join(CACHE, 'wifi-address.txt');
+let lastReconnect = 0;
 
 async function device() {
-  const { stdout } = await run(ADB, ['devices', '-l']);
-  const lines = stdout.split('\n').slice(1).filter((l) => l.trim());
-  const ready = lines.find((l) => /\sdevice\s/.test(l + ' '));
-  if (ready) return { state: 'ready', model: (/model:(\S+)/.exec(ready)?.[1] ?? 'Android phone').replace(/_/g, ' ') };
-  if (lines.some((l) => /unauthorized/.test(l))) return { state: 'unauthorized' };
+  let list = parseDevices((await run(ADB, ['devices', '-l'])).stdout);
+  // Cable unplugged: quietly reconnect to the phone's saved Wi-Fi address, at most every 10 s.
+  if (!list.some((d) => d.state === 'device') && fs.existsSync(WIFI_FILE) && Date.now() - lastReconnect > 10_000) {
+    lastReconnect = Date.now();
+    await run(ADB, ['connect', fs.readFileSync(WIFI_FILE, 'utf8').trim()], { timeout: 5000 }).catch(() => {});
+    list = parseDevices((await run(ADB, ['devices', '-l'])).stdout);
+  }
+  const ready = list.filter((d) => d.state === 'device');
+  const pick = ready.find((d) => !d.wifi) ?? ready[0]; // the cable is faster, so prefer it
+  serial = pick?.serial ?? '';
+  if (pick) return { state: 'ready', model: pick.model, via: pick.wifi ? 'wifi' : 'usb', wifiReady: ready.some((d) => d.wifi) };
+  if (list.some((d) => d.state === 'unauthorized')) return { state: 'unauthorized' };
   return { state: 'none' };
+}
+
+/** Switch the USB-connected phone to adb over Wi-Fi, so the cable can be unplugged. */
+async function enableWifi() {
+  const out = await shell('ip -f inet addr show wlan0');
+  const ip = /inet (\d+\.\d+\.\d+\.\d+)/.exec(out)?.[1];
+  if (!ip) throw new Error('Phone is not on Wi-Fi. Connect it to the same Wi-Fi as this Mac.');
+  await run(ADB, A('tcpip', '5555'));
+  const address = `${ip}:5555`;
+  for (let i = 0; i < 5; i++) { // the phone's adb restarts in tcpip mode; give it a moment
+    await new Promise((r) => setTimeout(r, 1500));
+    const { stdout } = await run(ADB, ['connect', address], { timeout: 5000 }).catch(() => ({ stdout: '' }));
+    if (/connected to/.test(stdout)) {
+      fs.mkdirSync(CACHE, { recursive: true });
+      fs.writeFileSync(WIFI_FILE, address);
+      return { address };
+    }
+  }
+  throw new Error(`Could not reach the phone at ${address}. Is this Mac on the same Wi-Fi?`);
 }
 
 async function list(dir: string) {
@@ -81,7 +121,7 @@ async function thumb(p: string, mtime: string): Promise<string> {
   } else {
     const src = `${tmp}${path.extname(p)}`;
     try {
-      await run(ADB, ['pull', p, src]);
+      await run(ADB, A('pull', p, src));
       await run('sips', ['-s', 'format', 'jpeg', '-Z', '600', src, '--out', tmp]);
     } finally { fs.rmSync(src, { force: true }); }
   }
@@ -105,7 +145,7 @@ async function raw(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   });
   const cmd = start === 0 && end === size - 1 ? `cat ${q(p)}`
     : `dd if=${q(p)} bs=65536 iflag=skip_bytes,count_bytes skip=${start} count=${end - start + 1} 2>/dev/null`;
-  const child = spawn(ADB, ['exec-out', cmd]);
+  const child = spawn(ADB, A('exec-out', cmd));
   child.stdout.pipe(res);
   res.on('close', () => child.kill());
 }
@@ -113,7 +153,7 @@ async function raw(req: http.IncomingMessage, res: http.ServerResponse, p: strin
 async function pull(p: string) {
   fs.mkdirSync(DEST, { recursive: true });
   const name = await freeName(path.posix.basename(p), (n) => fs.existsSync(path.join(DEST, n)));
-  await run(ADB, ['pull', '-a', p, path.join(DEST, name)], { maxBuffer: 64 * 1024 * 1024 });
+  await run(ADB, A('pull', '-a', p, path.join(DEST, name)), { maxBuffer: 64 * 1024 * 1024 });
   return name;
 }
 
@@ -145,7 +185,7 @@ async function push(req: http.IncomingMessage, dir: string, rawName: string) {
     await pipeline(req, fs.createWriteStream(tmp));
     const name = await freeName(clean, async (n) => (await shell(`[ -e ${q(`${dir}/${n}`)} ] && echo y; true`)).trim() === 'y');
     const target = `${dir}/${name}`;
-    await run(ADB, ['push', await unfragment(tmp, clean), target], { maxBuffer: 64 * 1024 * 1024 });
+    await run(ADB, A('push', await unfragment(tmp, clean), target), { maxBuffer: 64 * 1024 * 1024 });
     // Ask the phone to index it so it shows up in Gallery right away.
     // The scanner ignores the /sdcard alias; it needs the real path.
     const real = target.replace(/^\/sdcard(?=\/)/, '/storage/emulated/0');
@@ -183,6 +223,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'PUT' && url.pathname === '/api/push') {
       return json(res, 200, { name: await push(req, phonePath(url.searchParams.get('dir')), url.searchParams.get('name') ?? '') });
     }
+    if (req.method === 'POST' && url.pathname === '/api/wifi') return json(res, 200, await enableWifi());
     if (req.method === 'POST' && url.pathname === '/api/open') {
       fs.mkdirSync(DEST, { recursive: true });
       spawn('open', [DEST]);
@@ -201,7 +242,7 @@ if (import.meta.main) {
     spawn('open', [`http://${HOST}:${PORT}`]); // already running: just open the page
   });
   server.listen(PORT, HOST, () => {
-    console.log(`Phone Transfer running at http://${HOST}:${PORT}  (close this window to stop)`);
+    console.log(`Mac Android Transfer running at http://${HOST}:${PORT}  (close this window to stop)`);
     spawn('open', [`http://${HOST}:${PORT}`]);
   });
 }

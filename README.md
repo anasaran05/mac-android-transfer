@@ -1,14 +1,15 @@
-# Phone Transfer
+# Mac Android Transfer
 
-Copy photos, videos and any other files between a Mac and an Android phone over a USB cable, with thumbnails and no quality loss.
+Copy photos, videos and any other files between a Mac and an Android phone, over a USB cable or Wi-Fi, with thumbnails and no quality loss.
 
-macOS Finder can't open Android storage, Google's Android File Transfer app is discontinued, and the alternatives are either one-way (Image Capture) or show a bare file list with no previews. Phone Transfer is a small local web app: one Node file, one HTML file, no npm dependencies.
+macOS Finder can't open Android storage, Google's Android File Transfer app is discontinued, and the alternatives are either one-way (Image Capture) or show a bare file list with no previews. Mac Android Transfer is a small local web app: one Node file, one HTML file, no npm dependencies.
 
-![Phone Transfer showing a phone's Camera folder (demo photos)](docs/screenshot.png)
+![Mac Android Transfer showing a phone's Camera folder (demo photos)](docs/screenshot.png)
 
 ## What it does
 
 - Shows the phone's folders as a Finder-style grid with real photo and video thumbnails, and a size slider.
+- **USB or Wi-Fi:** connect once by cable, click *Go wireless*, and unplug. After that the app reconnects over Wi-Fi by itself.
 - Shortcuts for Camera, Screenshots, Downloads, WhatsApp media, Movies and Documents.
 - **Phone → Mac:** select files and click *Copy to Mac*. Files are copied byte-for-byte, keeping their original dates.
 - **Mac → phone:** drag files from Finder onto the window. They appear in the phone's Gallery right away.
@@ -29,10 +30,20 @@ macOS Finder can't open Android storage, Google's Android File Transfer app is d
 3. Start the app:
 
 ```sh
-node server.ts          # or double-click "Phone Transfer.command"
+node server.ts          # or double-click "Mac Android Transfer.command"
 ```
 
 It opens `http://127.0.0.1:4600`. Copied files go to `~/Downloads/From Phone`.
+
+### Going wireless
+
+With the phone plugged in and on the same Wi-Fi as the Mac, click **Go wireless**. The app runs `adb tcpip 5555` and `adb connect <phone-ip>:5555`, then saves the address. Unplug the cable and keep working. When the cable isn't plugged in, the app tries the saved address every 10 seconds.
+
+After the phone restarts, Wi-Fi mode turns off. Plug the cable in once and click *Go wireless* again.
+
+Use Wi-Fi on a network you trust. adb over Wi-Fi still needs the Mac's key, which you approved on the phone, but the port is visible to everyone on that network.
+
+**Why not Bluetooth?** adb doesn't run over Bluetooth, and Bluetooth file transfer manages about 0.2 MB/s, so a 100 MB video would take around 8 minutes. Wi-Fi is much faster and keeps every feature.
 
 ## How it works
 
@@ -66,7 +77,7 @@ node test.ts
 ## Limits
 
 - macOS only for now. Linux would need replacements for `sips` and `open`.
-- Tested on one phone (Oppo CPH1937, Android 11). Reports from other phones are welcome.
+- Tested on one phone (Oppo CPH1937, Android 11), over USB. Wi-Fi mode is new. Reports from other phones are welcome.
 - No delete, rename or folder upload yet.
 
 ## License
