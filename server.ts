@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { startReceiver, macName, type Transfer } from './quickshare.ts';
 
 const run = promisify(execFile);
 const PORT = 4600;
@@ -226,6 +227,22 @@ async function push(req: http.IncomingMessage, dir: string, rawName: string) {
   } finally { fs.rmSync(tmp, { force: true }); fs.rmSync(`${tmp}.mp4`, { force: true }); }
 }
 
+// Files sent from the phone's Share sheet. Kept for 10 minutes after they finish so the page can show the result.
+const incoming = new Map<string, Transfer>();
+const MAC_NAME = macName();
+const publicTransfer = (t: Transfer) => ({
+  id: t.id, from: t.from, pin: t.pin, state: t.state, error: t.error, text: t.text,
+  files: t.files.map((f) => ({ name: f.name, size: f.size, received: f.received, path: f.path })),
+});
+function onIncoming(t: Transfer) {
+  if (!incoming.has(t.id)) {
+    incoming.set(t.id, t);
+    const what = t.files.length ? `${t.files.length} file${t.files.length > 1 ? 's' : ''}` : 'a link or text';
+    spawn('osascript', ['-e', `display notification "Open Mac Android Transfer to accept. PIN ${t.pin}" with title ${JSON.stringify(`${t.from} wants to send ${what}`)} sound name "Glass"`]);
+  }
+  if (t.state !== 'waiting' && t.state !== 'receiving') setTimeout(() => incoming.delete(t.id), 10 * 60_000).unref();
+}
+
 const json = (res: http.ServerResponse, code: number, body: unknown) => {
   res.writeHead(code, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
@@ -243,7 +260,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return fs.createReadStream(new URL('./index.html', import.meta.url)).pipe(res);
     }
-    if (url.pathname === '/api/device') return json(res, 200, { ...(await device()), dest: DEST });
+    if (url.pathname === '/api/device') return json(res, 200, { ...(await device()), dest: DEST, macName: MAC_NAME });
     if (url.pathname === '/api/ls') return json(res, 200, await list(phonePath(url.searchParams.get('path'))));
     if (url.pathname === '/api/thumb') {
       const file = await thumb(phonePath(url.searchParams.get('path')), url.searchParams.get('m') ?? '');
@@ -258,6 +275,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/wifi') return json(res, 200, await enableWifi());
     if (req.method === 'POST' && url.pathname === '/api/pair') {
       return json(res, 200, await pairWifi(url.searchParams.get('address') ?? '', url.searchParams.get('code') ?? ''));
+    }
+    if (url.pathname === '/api/incoming') return json(res, 200, [...incoming.values()].map(publicTransfer));
+    if (req.method === 'POST' && url.pathname === '/api/incoming/answer') {
+      const t = incoming.get(url.searchParams.get('id') ?? '');
+      if (!t) return json(res, 404, { error: 'That transfer is no longer waiting.' });
+      url.searchParams.get('accept') === '1' ? t.accept() : t.decline();
+      return json(res, 200, publicTransfer(t));
     }
     if (req.method === 'POST' && url.pathname === '/api/open') {
       fs.mkdirSync(DEST, { recursive: true });
@@ -277,6 +301,7 @@ if (import.meta.main) {
     spawn('open', [`http://${HOST}:${PORT}`]); // already running: just open the page
   });
   server.listen(PORT, HOST, () => {
+    startReceiver({ dest: DEST, onUpdate: onIncoming });
     console.log(`Mac Android Transfer running at http://${HOST}:${PORT}  (close this window to stop)`);
     spawn('open', [`http://${HOST}:${PORT}`]);
   });

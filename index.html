@@ -80,6 +80,20 @@
   .pair label { display:grid; gap:4px; font-size:12px; color:var(--muted); }
   .pair input { font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:170px; }
   .pair input[name=code] { width:100px; letter-spacing:.15em; }
+  .share-hint { margin:22px 6px 0; padding:12px; border:1px solid var(--line); border-radius:12px; display:grid; gap:5px; font-size:12.5px; color:var(--muted); }
+  .share-hint > b { color:var(--ink); font-size:13px; }
+  .share-hint span b { color:var(--ink); }
+  .incoming { position:fixed; inset:0; background:rgba(0,0,0,.55); display:grid; place-items:center; padding:20px; z-index:10; }
+  .incoming .card { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:28px; width:min(440px,100%); text-align:center; box-shadow:0 20px 60px rgba(0,0,0,.4); }
+  .incoming .hero { width:56px; height:56px; margin:0 auto 14px; border-radius:16px; display:grid; place-items:center; background:linear-gradient(135deg,#0a84ff,#5e5ce6); color:#fff; }
+  .incoming h2 { font-size:18px; margin:0 0 6px; }
+  .incoming .pin { font-size:16px; letter-spacing:.12em; color:var(--ink); }
+  .incoming ul { list-style:none; padding:0; margin:16px 0; text-align:left; max-height:220px; overflow:auto; border:1px solid var(--line); border-radius:10px; }
+  .incoming li { display:flex; justify-content:space-between; gap:10px; padding:8px 12px; border-bottom:1px solid var(--line); font-size:13px; }
+  .incoming li:last-child { border-bottom:0; }
+  .incoming li span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .incoming .actions { display:flex; gap:10px; justify-content:center; }
+  .incoming .actions .btn { min-width:120px; }
   .offline .needs-phone { display:none !important; }
   .logo { width:28px; height:28px; border-radius:8px; display:grid; place-items:center; background:linear-gradient(135deg,#0a84ff,#5e5ce6); color:#fff; }
   .nav button { display:flex; align-items:center; gap:10px; }
@@ -120,6 +134,11 @@
   <nav class="nav" aria-label="Phone folders">
     <h2>Phone</h2>
     <div id="places"></div>
+    <div class="share-hint">
+      <b>Send from your phone</b>
+      <span>No setup needed. On the phone tap <b>Share → Quick Share</b> and choose <b id="macName">this Mac</b>.</span>
+      <span class="sub">Same Wi-Fi as this Mac.</span>
+    </div>
   </nav>
   <main>
     <div class="toolbar">
@@ -145,6 +164,15 @@
   <div class="track"><div class="fill" id="progFill"></div></div>
 </div>
 <div class="drop" id="drop" hidden></div>
+<div class="incoming" id="incoming" hidden role="dialog" aria-modal="true" aria-labelledby="inTitle">
+  <div class="card">
+    <div class="hero"></div>
+    <h2 id="inTitle"></h2>
+    <p class="sub">Check that your phone shows the same PIN: <b class="pin" id="inPin"></b></p>
+    <ul id="inFiles"></ul>
+    <div class="actions"><button class="btn" id="inDecline">Decline</button><button class="btn primary" id="inAccept">Accept</button></div>
+  </div>
+</div>
 <div class="lightbox" id="lightbox" hidden>
   <button class="close" id="lbClose" aria-label="Close">✕</button>
   <div><div id="lbBody"></div><div class="cap" id="lbCap"></div></div>
@@ -195,6 +223,7 @@ async function checkDevice() {
   try {
     const d = await api('/api/device');
     $('dest').textContent = 'Saves to ' + d.dest.replace(/^\/Users\/[^/]+/, '~');
+    $('macName').textContent = d.macName;
     const was = ready;
     ready = d.state === 'ready';
     $('device').classList.toggle('on', ready);
@@ -406,8 +435,44 @@ $('lbClose').onclick = closePreview;
 $('lightbox').onclick = (e) => { if (e.target === $('lightbox')) closePreview(); };
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
 
+// Files sent from the phone's Share sheet
+let asking = null;
+const seen = new Set();
+async function checkIncoming() {
+  let list;
+  try { list = await api('/api/incoming'); } catch { return; }
+  const waiting = list.find((t) => t.state === 'waiting');
+  if (waiting && asking !== waiting.id) {
+    asking = waiting.id;
+    $('incoming').querySelector('.hero').innerHTML = icon(ICONS.download, 28);
+    $('inTitle').textContent = `${waiting.from} wants to send ${waiting.files.length ? waiting.files.length + ' file' + (waiting.files.length > 1 ? 's' : '') : 'a link or text'}`;
+    $('inPin').textContent = waiting.pin;
+    $('inFiles').innerHTML = waiting.files.map((f) => `<li><span>${esc(f.name)}</span><span class="sub">${fmtSize(f.size)}</span></li>`).join('') || '<li><span>Text or link</span></li>';
+    $('incoming').hidden = false;
+    $('inAccept').focus();
+  } else if (!waiting && asking) { asking = null; $('incoming').hidden = true; }
+  for (const t of list) {
+    const total = t.files.reduce((s, f) => s + f.size, 0), got = t.files.reduce((s, f) => s + f.received, 0);
+    if (t.state === 'receiving') progress(`Receiving from ${t.from}: ${fmtSize(got)} of ${fmtSize(total)}`, total ? got / total : 0);
+    if (seen.has(t.id) || t.state === 'waiting' || t.state === 'receiving') continue;
+    seen.add(t.id);
+    if (t.state === 'done') doneProgress(t.files.length ? `✓ ${t.files.length} file(s) from ${t.from} saved to your Mac` : `✓ Received from ${t.from}`);
+    else if (t.state === 'failed') doneProgress(`Transfer from ${t.from} failed: ${t.error || 'unknown error'}`);
+  }
+}
+async function answer(accept) {
+  const id = asking; if (!id) return;
+  $('incoming').hidden = true;
+  try { await api(`/api/incoming/answer?id=${encodeURIComponent(id)}&accept=${accept ? 1 : 0}`, { method: 'POST' }); } catch (e) { doneProgress(e.message); }
+}
+$('inAccept').onclick = () => answer(true);
+$('inDecline').onclick = () => answer(false);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('incoming').hidden) answer(false); });
+
 checkDevice();
 setInterval(checkDevice, 2000);
+checkIncoming();
+setInterval(checkIncoming, 700);
 </script>
 </body>
 </html>
