@@ -81,7 +81,7 @@ node test.ts
 ## Limits
 
 - macOS only for now. Linux would need replacements for `sips` and `open`.
-- Tested on one phone (Oppo CPH1937, Android 11), over USB. Wi-Fi mode is new. Reports from other phones are welcome.
+- Tested on one phone (Oppo CPH1937, Android 11), over USB and over Wi-Fi (pairing code). About 8–10 MB/s over Wi-Fi. Reports from other phones are welcome.
 - No delete, rename or folder upload yet.
 
 ## Contributing
