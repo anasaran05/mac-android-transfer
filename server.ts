@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { startReceiver, macName, type Transfer } from './quickshare.ts';
+import { startPhonePage, listShared, receiveInto, cleanName } from './phone-page.ts';
 
 const run = promisify(execFile);
 const PORT = 4600;
@@ -228,18 +229,47 @@ async function push(req: http.IncomingMessage, dir: string, rawName: string) {
 }
 
 // Files sent from the phone's Share sheet. Kept for 10 minutes after they finish so the page can show the result.
+const SHARE_DIR = path.join(CACHE, 'shared');
+let phonePage: ReturnType<typeof startPhonePage> | undefined;
 const incoming = new Map<string, Transfer>();
 const MAC_NAME = macName();
 const publicTransfer = (t: Transfer) => ({
   id: t.id, from: t.from, pin: t.pin, state: t.state, error: t.error, text: t.text,
   files: t.files.map((f) => ({ name: f.name, size: f.size, received: f.received, path: f.path })),
 });
+const dialogs = new Map<string, ReturnType<typeof spawn>>();
+/** AppleScript string literal; names come from the phone, so drop control characters and escape quotes. */
+export const asString = (s: string) => `"${s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/["\\]/g, '\\$&')}"`;
+
+/** A native Accept / Decline window, so the transfer can be answered without the app page open. */
+function askOnMac(t: Transfer) {
+  const what = t.files.length ? `${t.files.length} file${t.files.length > 1 ? 's' : ''}` : 'a link or text';
+  const lines = [
+    `${t.from} wants to send ${what}.`, '', `PIN: ${t.pin} (check your phone shows the same)`, '',
+    ...t.files.slice(0, 6).map((f) => `• ${f.name} (${(f.size / 1048576).toFixed(1)} MB)`),
+    ...(t.files.length > 6 ? [`…and ${t.files.length - 6} more`] : []),
+  ];
+  const child = spawn('osascript', [
+    '-e', 'tell me to activate',
+    '-e', `display dialog ${lines.map(asString).join(' & return & ')} with title "Mac Android Transfer" buttons {"Decline", "Accept"} default button "Accept" with icon note giving up after 110`,
+  ]);
+  dialogs.set(t.id, child);
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.on('close', () => {
+    dialogs.delete(t.id);
+    if (t.state !== 'waiting') return; // already answered in the app page
+    if (/button returned:Accept/.test(out)) t.accept();
+    else if (/button returned:Decline/.test(out)) t.decline();
+  });
+}
+
 function onIncoming(t: Transfer) {
   if (!incoming.has(t.id)) {
     incoming.set(t.id, t);
-    const what = t.files.length ? `${t.files.length} file${t.files.length > 1 ? 's' : ''}` : 'a link or text';
-    spawn('osascript', ['-e', `display notification "Open Mac Android Transfer to accept. PIN ${t.pin}" with title ${JSON.stringify(`${t.from} wants to send ${what}`)} sound name "Glass"`]);
+    if (t.state === 'waiting') askOnMac(t);
   }
+  if (t.state !== 'waiting') { dialogs.get(t.id)?.kill(); dialogs.delete(t.id); }
   if (t.state !== 'waiting' && t.state !== 'receiving') setTimeout(() => incoming.delete(t.id), 10 * 60_000).unref();
 }
 
@@ -276,6 +306,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/pair') {
       return json(res, 200, await pairWifi(url.searchParams.get('address') ?? '', url.searchParams.get('code') ?? ''));
     }
+    if (url.pathname === '/api/lan') return json(res, 200, phonePage ? await phonePage.link() : { url: null });
+    if (url.pathname === '/api/shared') return json(res, 200, listShared(SHARE_DIR));
+    if (req.method === 'PUT' && url.pathname === '/api/share') return json(res, 200, { name: await receiveInto(req, SHARE_DIR, url.searchParams.get('name') ?? '') });
+    if (req.method === 'POST' && url.pathname === '/api/unshare') {
+      const name = cleanName(url.searchParams.get('name') ?? '');
+      if (name) fs.rmSync(path.join(SHARE_DIR, name), { force: true });
+      return json(res, 200, { ok: true });
+    }
     if (url.pathname === '/api/incoming') return json(res, 200, [...incoming.values()].map(publicTransfer));
     if (req.method === 'POST' && url.pathname === '/api/incoming/answer') {
       const t = incoming.get(url.searchParams.get('id') ?? '');
@@ -302,6 +340,7 @@ if (import.meta.main) {
   });
   server.listen(PORT, HOST, () => {
     startReceiver({ dest: DEST, onUpdate: onIncoming });
+    phonePage = startPhonePage({ dest: DEST, shareDir: SHARE_DIR, page: new URL('./phone.html', import.meta.url), macName: MAC_NAME });
     console.log(`Mac Android Transfer running at http://${HOST}:${PORT}  (close this window to stop)`);
     spawn('open', [`http://${HOST}:${PORT}`]);
   });

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Mac Android Transfer</title>
+<style>
+  :root { --bg:#f5f5f7; --panel:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e5e5ea; --accent:#0a84ff; --ok:#30d158; --bad:#ff453a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#000; --panel:#1c1c1e; --ink:#f5f5f7; --muted:#98989d; --line:#2c2c2e; } }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font:16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink);
+         padding:max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+  header { display:flex; align-items:center; gap:12px; margin:4px 2px 18px; }
+  .logo { width:40px; height:40px; border-radius:11px; display:grid; place-items:center; background:linear-gradient(135deg,#0a84ff,#5e5ce6); color:#fff; flex:none; }
+  h1 { font-size:18px; margin:0; }
+  .sub { color:var(--muted); font-size:13.5px; }
+  .card { background:var(--panel); border-radius:16px; padding:18px; margin-bottom:14px; }
+  h2 { font-size:15px; margin:0 0 12px; }
+  .big { display:flex; align-items:center; justify-content:center; gap:10px; width:100%; padding:16px; border-radius:14px; border:0;
+         background:var(--accent); color:#fff; font:inherit; font-weight:600; font-size:17px; cursor:pointer; }
+  .big:active { opacity:.85; }
+  .hint { margin-top:10px; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+  li:first-child { border-top:0; }
+  .name { flex:1; min-width:0; }
+  .name b { display:block; font-weight:500; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { height:4px; background:var(--line); border-radius:2px; overflow:hidden; margin-top:6px; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .done .bar i { background:var(--ok); }
+  .fail .bar i { background:var(--bad); width:100% !important; }
+  .dl { padding:9px 14px; border-radius:10px; background:var(--bg); color:var(--accent); font-weight:600; text-decoration:none; font-size:15px; }
+  .empty { color:var(--muted); font-size:14px; padding:6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10l-3-3M17 17H7l3 3"/></svg></span>
+  <div><h1>Mac Android Transfer</h1><div class="sub" id="mac">Connected to your Mac</div></div>
+</header>
+
+<section class="card">
+  <h2>Send to Mac</h2>
+  <label class="big" for="pick">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    Choose photos, videos or files
+  </label>
+  <input type="file" id="pick" multiple hidden>
+  <p class="sub hint">Files are sent at full quality and saved in Downloads → From Phone on the Mac.</p>
+  <ul id="sent"></ul>
+</section>
+
+<section class="card">
+  <h2>From your Mac</h2>
+  <ul id="shared"><li class="empty">Nothing shared yet. On the Mac, add files under “Phone browser”.</li></ul>
+</section>
+
+<script>
+const key = new URLSearchParams(location.search).get('k');
+const q = (p, extra = '') => `${p}?k=${encodeURIComponent(key)}${extra}`;
+const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const size = (n) => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+
+fetch(q('/info')).then((r) => r.json()).then((i) => { document.getElementById('mac').textContent = `Connected to ${i.mac}`; }).catch(() => {});
+
+document.getElementById('pick').onchange = async (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  const rows = files.map((f) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<div class="name"><b>${esc(f.name)}</b><span class="sub">${size(f.size)} · waiting</span><div class="bar"><i></i></div></div>`;
+    document.getElementById('sent').prepend(li);
+    return li;
+  });
+  for (const [i, f] of files.entries()) {
+    const li = rows[i], status = li.querySelector('.sub'), bar = li.querySelector('i');
+    status.textContent = `${size(f.size)} · sending`;
+    try {
+      await new Promise((resolve, reject) => {
+        const x = new XMLHttpRequest();
+        x.open('PUT', q('/upload', `&name=${encodeURIComponent(f.name)}`));
+        x.upload.onprogress = (ev) => { bar.style.width = (ev.loaded / ev.total) * 100 + '%'; };
+        x.onload = () => (x.status === 200 ? resolve() : reject(new Error(x.statusText)));
+        x.onerror = () => reject(new Error('network'));
+        x.send(f);
+      });
+      li.classList.add('done'); bar.style.width = '100%'; status.textContent = `${size(f.size)} · ✓ on your Mac`;
+    } catch {
+      li.classList.add('fail'); status.textContent = `${size(f.size)} · failed. Are you still on the same Wi-Fi?`;
+    }
+  }
+};
+
+async function refreshShared() {
+  try {
+    const list = await (await fetch(q('/files'))).json();
+    document.getElementById('shared').innerHTML = list.length
+      ? list.map((f) => `<li><div class="name"><b>${esc(f.name)}</b><span class="sub">${size(f.size)}</span></div><a class="dl" href="${q('/file', `&name=${encodeURIComponent(f.name)}`)}" download>Download</a></li>`).join('')
+      : '<li class="empty">Nothing shared yet. On the Mac, add files under “Phone browser”.</li>';
+  } catch {}
+}
+refreshShared();
+setInterval(refreshShared, 3000);
+</script>
+</body>
+</html>
