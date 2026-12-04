@@ -8,7 +8,7 @@ macOS Finder can't open Android storage, Google's Android File Transfer app is d
 
 ## Download for Mac
 
-**[Download for Mac](https://github.com/anasaran05/mac-android-transfer/releases/latest/download/Mac-Android-Transfer-mac.zip)** (Apple silicon), or see [all releases](https://github.com/anasaran05/mac-android-transfer/releases). Unzip it, unzip it and drag **Mac Android Transfer** into Applications. Open it and pick **Send** or **Receive**. No setup and no developer options:
+**[Download for Mac](https://github.com/anasaran05/mac-android-transfer/releases/latest/download/Mac-Android-Transfer-mac.zip)** (Apple silicon), or see [all releases](https://github.com/anasaran05/mac-android-transfer/releases). Unzip it and drag **Mac Android Transfer** into Applications. Open it and pick **Send** or **Receive**. No setup and no developer options:
 
 - **Receive:** on the phone, tap Share → Quick Share → this Mac. Or scan the QR code with any phone (iPhone too) and pick files.
 - **Send:** drop files on the window, scan the QR code with the phone and tap a file to download it.
