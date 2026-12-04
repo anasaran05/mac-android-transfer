@@ -6,6 +6,19 @@ macOS Finder can't open Android storage, Google's Android File Transfer app is d
 
 ![Mac Android Transfer showing a phone's Camera folder (demo photos)](docs/screenshot.png)
 
+## Download for Mac
+
+Download `Mac-Android-Transfer-mac.zip`, unzip it and drag **Mac Android Transfer** into Applications. Open it and pick **Send** or **Receive**. No setup and no developer options:
+
+- **Receive:** on the phone, tap Share → Quick Share → this Mac. Or scan the QR code with any phone (iPhone too) and pick files.
+- **Send:** drop files on the window, scan the QR code with the phone and tap a file to download it.
+
+The first time, macOS may say the app is from an unidentified developer: right-click it and choose **Open**. Allow it on the local network when asked.
+
+To build the app and the zip yourself: `./build-app.sh` (needs Xcode command line tools; output in `dist/`).
+
+The adb browser described below still works from `server.ts` endpoints, but the app's window now shows only Send and Receive. The older full UI is in git history.
+
 ## What it does
 
 - Shows the phone's folders as a Finder-style grid with real photo and video thumbnails, and a size slider.

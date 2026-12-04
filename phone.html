@@ -53,7 +53,7 @@
 
 <section class="card">
   <h2>From your Mac</h2>
-  <ul id="shared"><li class="empty">Nothing shared yet. On the Mac, add files under “Phone browser”.</li></ul>
+  <ul id="shared"><li class="empty">Nothing shared yet. On the Mac, tap Send and add files.</li></ul>
 </section>
 
 <script>
@@ -97,7 +97,7 @@ async function refreshShared() {
     const list = await (await fetch(q('/files'))).json();
     document.getElementById('shared').innerHTML = list.length
       ? list.map((f) => `<li><div class="name"><b>${esc(f.name)}</b><span class="sub">${size(f.size)}</span></div><a class="dl" href="${q('/file', `&name=${encodeURIComponent(f.name)}`)}" download>Download</a></li>`).join('')
-      : '<li class="empty">Nothing shared yet. On the Mac, add files under “Phone browser”.</li>';
+      : '<li class="empty">Nothing shared yet. On the Mac, tap Send and add files.</li>';
   } catch {}
 }
 refreshShared();

@@ -306,7 +306,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/pair') {
       return json(res, 200, await pairWifi(url.searchParams.get('address') ?? '', url.searchParams.get('code') ?? ''));
     }
-    if (url.pathname === '/api/lan') return json(res, 200, phonePage ? await phonePage.link() : { url: null });
+    if (url.pathname === '/api/lan') return json(res, 200, { macName: MAC_NAME, ...(phonePage ? await phonePage.link() : { url: null }) });
     if (url.pathname === '/api/shared') return json(res, 200, listShared(SHARE_DIR));
     if (req.method === 'PUT' && url.pathname === '/api/share') return json(res, 200, { name: await receiveInto(req, SHARE_DIR, url.searchParams.get('name') ?? '') });
     if (req.method === 'POST' && url.pathname === '/api/unshare') {
@@ -336,12 +336,12 @@ const server = http.createServer(async (req, res) => {
 if (import.meta.main) {
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code !== 'EADDRINUSE') throw err;
-    spawn('open', [`http://${HOST}:${PORT}`]); // already running: just open the page
+    if (!process.env.NO_BROWSER) spawn('open', [`http://${HOST}:${PORT}`]); // already running: just open the page
   });
   server.listen(PORT, HOST, () => {
     startReceiver({ dest: DEST, onUpdate: onIncoming });
     phonePage = startPhonePage({ dest: DEST, shareDir: SHARE_DIR, page: new URL('./phone.html', import.meta.url), macName: MAC_NAME });
     console.log(`Mac Android Transfer running at http://${HOST}:${PORT}  (close this window to stop)`);
-    spawn('open', [`http://${HOST}:${PORT}`]);
+    if (!process.env.NO_BROWSER) spawn('open', [`http://${HOST}:${PORT}`]); // the Mac app shows its own window
   });
 }
