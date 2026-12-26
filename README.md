@@ -1,10 +1,10 @@
 # Mac Android Transfer
 
-Copy photos, videos and any other files between a Mac and an Android phone, over a USB cable or Wi-Fi, with thumbnails and no quality loss.
+Copy photos, videos and any other files between a Mac and an Android phone over Wi-Fi, with no quality loss. No cable, no account and nothing to install on the phone. iPhones work too, through a QR code.
 
-macOS Finder can't open Android storage, Google's Android File Transfer app is discontinued, and the alternatives are either one-way (Image Capture) or show a bare file list with no previews. Mac Android Transfer is a small local web app: one Node file, one HTML file, no npm dependencies.
+macOS Finder can't open Android storage, and Google's Android File Transfer app is discontinued. Mac Android Transfer is a small app that runs on your Mac: plain Node.js and HTML, no npm dependencies.
 
-![Mac Android Transfer showing a phone's Camera folder (demo photos)](docs/screenshot.png)
+![Demo: files added on the Mac are downloaded on the phone after scanning a QR code, then files chosen on the phone are saved on the Mac](docs/demo.gif)
 
 ## Download for Mac
 
@@ -13,13 +13,20 @@ macOS Finder can't open Android storage, Google's Android File Transfer app is d
 - **Receive:** on the phone, tap Share → Quick Share → this Mac. Or scan the QR code with any phone (iPhone too) and pick files.
 - **Send:** drop files on the window, scan the QR code with the phone and tap a file to download it.
 
-The first time, macOS may say the app is from an unidentified developer: right-click it and choose **Open**. Allow it on the local network when asked.
+### Opening it the first time
+
+The app isn't notarized by Apple, so macOS blocks it once:
+
+- **macOS 15 or newer:** open the app and close the warning. Go to **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway**.
+- **macOS 14 or older:** right-click the app and choose **Open**.
+
+Allow it on the local network when asked. If you'd rather not run a downloaded build, the source is here and you can build it yourself.
 
 To build the app and the zip yourself: `./build-app.sh` (needs Xcode command line tools; output in `dist/`).
 
-The adb browser described below still works from `server.ts` endpoints, but the app's window now shows only Send and Receive. The older full UI is in git history.
+## The older adb browser
 
-## What it does
+The app's window shows only Send and Receive. An earlier version could also browse the phone's folders over USB or Wi-Fi with adb. Its `server.ts` endpoints still work, but its screens are now only in git history. This section and the next three (Requirements, Setup, How it works) describe that version.
 
 - Shows the phone's folders as a Finder-style grid with real photo and video thumbnails, and a size slider.
 - **USB or Wi-Fi:** use the cable, pair over Wi-Fi with a code (Android 11+, no cable at all), or connect by cable once and click *Go wireless*. The app reconnects over Wi-Fi by itself.
@@ -81,9 +88,11 @@ Also: `MEDIA_SCANNER_SCAN_FILE` with a `file:///sdcard/...` URI is silently igno
 
 ## Security
 
-- Listens on `127.0.0.1` only.
-- Rejects requests whose `Host` or `Origin` isn't the app itself, which blocks other websites and DNS rebinding.
-- Only paths under `/sdcard` or `/storage` are allowed. Paths are normalised before the check, and every path is single-quoted for the phone's shell.
+- The app window and the adb endpoints listen on `127.0.0.1` only.
+- Two things listen on your local network while the app is open: the phone page (port 4601) and the Quick Share receiver. The phone page needs the secret key in the QR code, which changes every time the app starts. Quick Share transfers wait until you click **Accept**.
+- The phone page uses plain HTTP, so use it on a Wi-Fi network you trust.
+- The app window rejects requests whose `Host` or `Origin` isn't the app itself, which blocks other websites and DNS rebinding.
+- For adb, only paths under `/sdcard` or `/storage` are allowed. Paths are normalised before the check, and every path is single-quoted for the phone's shell.
 
 ## Tests
 
